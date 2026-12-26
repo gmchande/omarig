@@ -1,0 +1,22 @@
+{
+  "title": "Omarig",
+  "tooltip": "Omarig — Case lighting & thermal headroom",
+  "lights": "Case lights",
+  "motion": "Motion",
+  "drift": "Drift",
+  "still": "Still",
+  "brightness": "Brightness",
+  "cpu": "Processor",
+  "gpu": "Graphics",
+  "memory": "Memory",
+  "drive": "Drive",
+  "stealth": "STEALTH",
+  "cool": "COOL",
+  "warm": "WARM",
+  "working": "WORKING HARD",
+  "limit": "AT ITS LIMIT",
+  "power_vram": "%1 W  ·  %2 / %3 GB",
+  "celsius": "%1°C",
+  "degrees": "%1°",
+  "percent": "%1%"
+}

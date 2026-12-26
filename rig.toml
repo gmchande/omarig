@@ -1,0 +1,29 @@
+# Logical lighting and display topology.
+# Logical zone names keep UI and theme scoring decoupled from specific hardware headers.
+
+[zone.canopy]
+role = "sky"
+emitter = "msi:jargb1"
+view = "wash"
+
+[zone.wash]
+role = "wash"
+emitter = "msi:jargb2"
+view = "wash"
+
+[zone.floor]
+role = "floor"
+emitter = "msi:jargb3"
+view = "wash"
+
+[zone.horizon]
+role = "accent"
+emitter = "evga:front"
+view = "direct"
+
+[panel.dial]
+driver = "nautilus-lcd"
+vid = "1b1c"
+pid = "0c57"
+size = 480
+shape = "round"

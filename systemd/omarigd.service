@@ -1,0 +1,12 @@
+[Unit]
+Description=Omarig desktop lighting and AIO LCD dial daemon
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/omarigd
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

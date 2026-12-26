@@ -1,0 +1,27 @@
+#!/bin/bash
+set -euo pipefail
+
+repo_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+export PATH="$HOME/.cargo/bin:$PATH"
+
+cargo build --release --offline --manifest-path "$repo_dir/Cargo.toml" 2>/dev/null \
+  || cargo build --release --manifest-path "$repo_dir/Cargo.toml"
+
+mkdir -p ~/.local/bin ~/.config/systemd/user ~/.config/omarchy/plugins/gmchande.omarig
+
+install -m 0755 "$repo_dir/target/release/omarig" ~/.local/bin/omarig
+install -m 0755 "$repo_dir/target/release/omarigd" ~/.local/bin/omarigd
+install -m 0644 "$repo_dir/systemd/omarigd.service" ~/.config/systemd/user/omarigd.service
+
+systemctl --user daemon-reload
+systemctl --user enable omarigd.service
+systemctl --user restart omarigd.service
+
+omarchy hook install theme-set "$repo_dir/hooks/omarig-theme-set"
+
+cp -a "$repo_dir/plugin/." ~/.config/omarchy/plugins/gmchande.omarig/
+omarchy plugin validate ~/.config/omarchy/plugins/gmchande.omarig
+omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
+sleep 0.3
+omarchy plugin enable gmchande.omarig --section right
+omarchy restart shell >/dev/null 2>&1 || true

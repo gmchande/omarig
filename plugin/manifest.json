@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "gmchande.omarig",
+  "name": "Omarig",
+  "version": "0.1.0",
+  "author": "gmchande",
+  "description": "Carries your Omarchy theme and wallpaper into your desktop case lighting and AIO LCD dial",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Omarig",
+    "description": "Carries your Omarchy theme and wallpaper into your desktop case lighting and AIO LCD dial",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

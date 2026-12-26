@@ -1,0 +1,9 @@
+#!/bin/bash
+set -euo pipefail
+
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+rm -f /etc/udev/rules.d/90-omarig.rules
+install -m 0644 -o root -g root "$script_dir/62-omarig.rules" /etc/udev/rules.d/62-omarig.rules
+udevadm control --reload
+udevadm trigger --subsystem-match=hidraw --action=change
+udevadm settle
