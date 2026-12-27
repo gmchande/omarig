@@ -1,13 +1,13 @@
 use omarig::aura::RogMonitorHandle;
 use omarig::color::{Rgb8, SceneChord, ThemePalette};
-use omarig::dial_plate::render_rest_dial_rgb;
+use omarig::dial_plate::render_face_rgb;
 use omarig::evga::EvgaHandle;
 use omarig::mystic::{
     MODE_OFF, MODE_STEADY, MODE_WAVE, MysticHandle, SlotProgram, build_volatile_0x50_programs,
 };
 use omarig::nautilus::{NautilusHandle, encode_480_rgb_to_jpeg_444};
 use omarig::sense::SenseSnapshot;
-use omarig::state::{MotionMode, RigState};
+use omarig::state::{FaceKind, MotionMode, RigState};
 use std::env;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -174,7 +174,7 @@ fn main() {
     let mut custom_jpeg: Option<Vec<u8>> = None;
     let mut current_jpeg: Option<Vec<u8>> = None;
     let mut last_applied_state: Option<(SceneChord, bool)> = None;
-    let mut last_quantized_load: i32 = -1;
+    let mut last_display_key: Option<(FaceKind, i32, i32, i32, i32, i32, i32)> = None;
     let mut last_keepalive = Instant::now() - Duration::from_secs(5);
     let mut last_sense_poll = Instant::now() - Duration::from_secs(5);
 
@@ -241,6 +241,29 @@ fn main() {
                         force_refresh = true;
                         if let Ok(js) = serde_json::to_string(&state) {
                             let _ = writeln!(stream, "{js}");
+                        }
+                    }
+                    "face next" => {
+                        custom_jpeg = None;
+                        state.face = state.face.next();
+                        let _ = state.save();
+                        force_refresh = true;
+                        if let Ok(js) = serde_json::to_string(&state) {
+                            let _ = writeln!(stream, "{js}");
+                        }
+                    }
+                    _ if cmd.starts_with("face ") => {
+                        let name = cmd.trim_start_matches("face ").trim();
+                        if let Some(fk) = FaceKind::parse(name) {
+                            custom_jpeg = None;
+                            state.face = fk;
+                            let _ = state.save();
+                            force_refresh = true;
+                            if let Ok(js) = serde_json::to_string(&state) {
+                                let _ = writeln!(stream, "{js}");
+                            }
+                        } else {
+                            let _ = writeln!(stream, "{{\"ok\":false,\"error\":\"invalid_face\"}}");
                         }
                     }
                     "dpms off" => {
@@ -349,23 +372,30 @@ fn main() {
 
             if state.stealth || asleep {
                 current_jpeg = Some(black_jpg.clone());
-                last_quantized_load = -1;
+                last_display_key = None;
                 if force_refresh {
                     last_keepalive = Instant::now() - Duration::from_secs(5);
                 }
             } else if custom_jpeg.is_none() {
                 let sense = SenseSnapshot::sample_live();
-                let q_load = (sense.headroom_load * 50.0).round() as i32;
-                if force_refresh || scene_changed || q_load != last_quantized_load {
-                    last_quantized_load = q_load;
-                    let show_numeral = !session_locked
-                        && (sense.gpu.as_ref().is_some_and(|g| g.power_w > 120.0)
-                            || sense.headroom_load > 0.60);
-                    let rgb = render_rest_dial_rgb(
-                        cached_pal.dial_ink(&cached_chord),
-                        &sense,
-                        show_numeral,
-                    );
+                let key = (
+                    state.face,
+                    sense.cpu_temp_c.unwrap_or(25.0).round() as i32,
+                    sense.gpu.as_ref().map_or(-1, |g| g.temp_c.round() as i32),
+                    sense
+                        .gpu
+                        .as_ref()
+                        .map_or(-1, |g| (g.power_w / 3.0).round() as i32),
+                    sense
+                        .gpu
+                        .as_ref()
+                        .map_or(-1, |g| (g.vram_used_mib as f32 / 102.4).round() as i32),
+                    sense.nvme_temp_c.unwrap_or(25.0).round() as i32,
+                    sense.mem_temp_c.unwrap_or(25.0).round() as i32,
+                );
+                if force_refresh || scene_changed || last_display_key != Some(key) {
+                    last_display_key = Some(key);
+                    let rgb = render_face_rgb(state.face, cached_pal.dial_ink(&cached_chord), &sense);
                     if let Ok(jpg) = encode_480_rgb_to_jpeg_444(&rgb, 92) {
                         current_jpeg = Some(jpg);
                         if force_refresh || scene_changed {

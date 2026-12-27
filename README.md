@@ -16,9 +16,13 @@ display sleeps.
 - **Hardware motion or still light:** In `Drift`, the motherboard and
   graphics card controllers run slow multi-color transitions on their own
   chips without waking the CPU. Switch to `Still` for steady light.
-- **Thermal headroom dial:** The 480×480 circular cooler screen draws a
-  270-degree headroom gauge in the active theme palette and stays quiet at
-  idle, waking a temperature readout only under sustained load.
+- **Three cooler faces:** The 480×480 circular cooler screen renders in your
+  active Omarchy monospace font and offers three faces: `Block` (default, a
+  stepped pixel ring with processor across the top, graphics across the
+  bottom, and wattage and VRAM across the middle), `Mark` (Omarchy's
+  double-walled emblem as outer CPU and inner GPU meters), and `Columns`
+  (twin 14-segment level stacks showing all six readings at once). Only a
+  part that reaches its thermal limit turns red.
 - **Volatile writes and clean handback:** Omarig backs up your motherboard
   lighting report before its first write, keeps every lighting write in
   volatile controller memory so onboard flash never wears, and returns the
@@ -65,10 +69,11 @@ the panel is open:
 
 | Key | Does |
 | --- | --- |
-| `↑` `↓` or `k` `j` | Move between Case lights, Motion, and Brightness |
-| `←` `→` or `h` `l` | Switch lights off or on, pick Drift or Still, or step brightness by 10% |
-| `Enter` or `Space` | Toggle the highlighted row |
+| `↑` `↓` or `k` `j` | Move between Case lights, Face, Motion, and Brightness |
+| `←` `→` or `h` `l` | Switch lights off or on, pick a Face or Motion mode, or step brightness by 10% |
+| `Enter` or `Space` | Toggle or cycle the highlighted row |
 | `s` | Toggle Case lights (stealth blackout) |
+| `f` | Cycle Face between Block, Mark, and Columns |
 | `m` | Switch Motion between Drift and Still |
 | `r` | Refresh sensor readings |
 | `Esc` | Close the panel |
@@ -79,6 +84,7 @@ Every panel control also works from `omarig`:
 
 ```sh
 omarig status --json
+omarig face <block|mark|columns|next>
 omarig lights <theme|off|toggle>
 omarig motion <drift|still|toggle>
 omarig brightness <10..150>
@@ -87,7 +93,7 @@ omarig dial release
 omarig probe msi-restore
 ```
 
-Your lighting preferences (`stealth`, `motion`, and `brightness_pct`) and
+Your preferences (`stealth`, `face`, `motion`, and `brightness_pct`) and
 the one-time factory motherboard backup (`msi-0x50-factory.bin`) live in
 `$XDG_STATE_HOME/omarig/` (default `~/.local/state/omarig/`).
 

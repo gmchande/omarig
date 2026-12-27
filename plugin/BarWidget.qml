@@ -18,11 +18,16 @@ Panel {
   property string binaryPath: homeDir !== "" ? (homeDir + "/.local/bin/omarig") : "omarig"
 
   property bool stealthMode: false
+  property string faceMode: "block"
   property string motionMode: "drift"
   property int brightnessPct: 100
-  property color arcMidColor: Commons.Color.accent
-  property color arcTipColor: Commons.Color.accent
+  property bool isLightTheme: false
+  property color stop0Color: Commons.Color.accent
+  property color stop1Color: Commons.Color.accent
+  property color stop2Color: Commons.Color.accent
+  property color stop3Color: Commons.Color.accent
 
+  property bool hasGpu: true
   property real headroomLoad: 0.16
   property real cpuTempC: 39.0
   property real cpuLimitC: 95.0
@@ -37,15 +42,23 @@ Panel {
   property real memLimitC: 85.0
   property bool fault: false
 
+  readonly property var faceValues: ["block", "mark", "columns"]
+
   // Shared single-highlight cursor across keyboard (j/k, h/l, Enter) and mouse hover:
-  // 0 = Case lights switch, 1 = Motion (Drift / Still), 2 = Brightness slider.
+  // 0 = Case lights switch, 1 = Face (Block / Mark / Columns), 2 = Motion (Drift / Still), 3 = Brightness slider.
   property bool cursorActive: false
   property int cursorRow: 0
+  property int faceChipIndex: Math.max(0, faceValues.indexOf(faceMode))
   property int motionChipIndex: motionMode === "still" ? 1 : 0
-  readonly property int maxRow: stealthMode ? 0 : 2
+  readonly property int maxRow: stealthMode ? 0 : 3
 
   onStealthModeChanged: {
     if (stealthMode && cursorRow > 0) cursorRow = 0
+  }
+
+  onFaceModeChanged: {
+    const idx = faceValues.indexOf(faceMode)
+    if (idx >= 0) faceChipIndex = idx
   }
 
   onMotionModeChanged: {
@@ -56,6 +69,7 @@ Panel {
     if (opened) {
       cursorActive = false
       cursorRow = 0
+      faceChipIndex = Math.max(0, faceValues.indexOf(faceMode))
       motionChipIndex = motionMode === "still" ? 1 : 0
       refreshStatus()
     }
@@ -92,6 +106,21 @@ Panel {
     runCtl(["lights", nextStealth ? "off" : "theme"])
   }
 
+  function setFace(mode) {
+    const idx = root.faceValues.indexOf(mode)
+    const next = idx >= 0 ? mode : "block"
+    root.faceChipIndex = Math.max(0, root.faceValues.indexOf(next))
+    if (root.faceMode === next) return
+    root.faceMode = next
+    runCtl(["face", next])
+  }
+
+  function cycleFace() {
+    const cur = Math.max(0, root.faceValues.indexOf(root.faceMode))
+    const next = root.faceValues[(cur + 1) % root.faceValues.length]
+    setFace(next)
+  }
+
   function setMotion(mode) {
     const next = (mode === "still") ? "still" : "drift"
     root.motionChipIndex = next === "still" ? 1 : 0
@@ -117,17 +146,22 @@ Panel {
     }
     if (dy !== 0) {
       root.cursorRow = Math.max(0, Math.min(root.maxRow, root.cursorRow + (dy > 0 ? 1 : -1)))
-      if (root.cursorRow === 1) root.motionChipIndex = root.motionMode === "still" ? 1 : 0
+      if (root.cursorRow === 1) root.faceChipIndex = Math.max(0, root.faceValues.indexOf(root.faceMode))
+      if (root.cursorRow === 2) root.motionChipIndex = root.motionMode === "still" ? 1 : 0
       return
     }
     if (dx !== 0) {
       if (root.cursorRow === 0) {
         setStealth(dx < 0)
       } else if (root.cursorRow === 1) {
-        const nextIdx = dx < 0 ? 0 : 1
-        root.motionChipIndex = nextIdx
-        setMotion(nextIdx === 0 ? "drift" : "still")
+        const nextIdx = Math.max(0, Math.min(root.faceValues.length - 1, root.faceChipIndex + (dx > 0 ? 1 : -1)))
+        root.faceChipIndex = nextIdx
+        setFace(root.faceValues[nextIdx])
       } else if (root.cursorRow === 2) {
+        const nextM = dx < 0 ? 0 : 1
+        root.motionChipIndex = nextM
+        setMotion(nextM === 0 ? "drift" : "still")
+      } else if (root.cursorRow === 3) {
         applyBrightness(root.brightnessPct + (dx > 0 ? 10 : -10))
       }
     }
@@ -141,6 +175,10 @@ Panel {
     if (root.cursorRow === 0) {
       toggleStealth()
     } else if (root.cursorRow === 1) {
+      const targetFace = root.faceValues[root.faceChipIndex] || "block"
+      if (root.faceMode !== targetFace) setFace(targetFace)
+      else cycleFace()
+    } else if (root.cursorRow === 2) {
       if (root.motionChipIndex === 0 && root.motionMode !== "drift") setMotion("drift")
       else if (root.motionChipIndex === 1 && root.motionMode !== "still") setMotion("still")
       else toggleMotion()
@@ -170,14 +208,21 @@ Panel {
         if (!st) return
         if (st.state) {
           root.stealthMode = Boolean(st.state.stealth)
+          if (st.state.face && root.faceValues.indexOf(st.state.face) >= 0)
+            root.faceMode = st.state.face
           if (st.state.motion === "still" || st.state.motion === "drift")
             root.motionMode = st.state.motion
           if (!brightnessDebounce.running && st.state.brightness_pct)
             root.brightnessPct = Number(st.state.brightness_pct)
         }
-        if (Array.isArray(st.scene_srgb_stops) && st.scene_srgb_stops.length >= 3) {
-          root.arcMidColor = st.scene_srgb_stops[1]
-          root.arcTipColor = st.scene_srgb_stops[2]
+        if (st.theme && st.theme.mode) {
+          root.isLightTheme = (st.theme.mode === "light")
+        }
+        if (Array.isArray(st.scene_srgb_stops) && st.scene_srgb_stops.length >= 4) {
+          root.stop0Color = st.scene_srgb_stops[0]
+          root.stop1Color = st.scene_srgb_stops[1]
+          root.stop2Color = st.scene_srgb_stops[2]
+          root.stop3Color = st.scene_srgb_stops[3]
         }
         if (!st.sense) return
         const s = st.sense
@@ -190,11 +235,14 @@ Panel {
         if (s.mem_temp_c !== null && s.mem_temp_c !== undefined) root.memTempC = Number(s.mem_temp_c)
         if (s.mem_limit_c) root.memLimitC = Number(s.mem_limit_c)
         if (s.gpu) {
+          root.hasGpu = true
           root.gpuTempC = Number(s.gpu.temp_c || 0)
           root.gpuLimitC = Number(s.gpu.limit_c || 88)
           root.gpuPowerW = Number(s.gpu.power_w || 0)
           root.vramUsedMib = Number(s.gpu.vram_used_mib || 0)
           root.vramTotalMib = Number(s.gpu.vram_total_mib || 12288)
+        } else {
+          root.hasGpu = false
         }
       } catch (e) {}
     }
@@ -323,6 +371,7 @@ Panel {
       onTabRequested: function(direction) { root.switchPanel(direction) }
       onTextKey: function(t) {
         if (t === "s" || t === "S") root.toggleStealth()
+        else if (t === "f" || t === "F") root.cycleFace()
         else if (t === "m" || t === "M") root.toggleMotion()
         else if (t === "r" || t === "R") root.refreshStatus()
       }
@@ -342,18 +391,28 @@ Panel {
             id: liveDial
             width: Style.space(104)
             height: Style.space(104)
+            faceKind: root.faceMode
+            isLightTheme: root.isLightTheme
             groundColor: Commons.Color.background
             inkColor: Commons.Color.foreground
             accentColor: Commons.Color.accent
-            arcMidColor: root.arcMidColor
-            arcTipColor: root.arcTipColor
             urgentColor: Commons.Color.urgent
-            headroomLoad: root.headroomLoad
-            hottestCelsius: Math.round(Math.max(root.cpuTempC, root.gpuTempC, root.nvmeTempC))
-            showNumeral: root.gpuPowerW > 120 || root.headroomLoad > 0.60
-            fault: root.fault
+            stop0: root.stop0Color
+            stop1: root.stop1Color
+            stop2: root.stop2Color
+            stop3: root.stop3Color
+            hasGpu: root.hasGpu
+            cpuTempC: root.cpuTempC
+            cpuLimitC: root.cpuLimitC
+            gpuTempC: root.gpuTempC
+            gpuLimitC: root.gpuLimitC
+            gpuPowerW: root.gpuPowerW
+            vramUsedMib: root.vramUsedMib
+            nvmeTempC: root.nvmeTempC
+            nvmeLimitC: root.nvmeLimitC
+            memTempC: root.memTempC
+            memLimitC: root.memLimitC
             fontFamily: Style.font.family
-            formattedNumeral: strings.t("degrees").arg(Commons.I18n.formatNumber(hottestCelsius))
           }
 
           Column {
@@ -387,6 +446,7 @@ Panel {
             }
 
             Text {
+              visible: root.hasGpu
               width: parent.width
               elide: Text.ElideRight
               textFormat: Text.PlainText
@@ -406,12 +466,18 @@ Panel {
           spacing: Style.space(8)
 
           Repeater {
-            model: [
-              { label: strings.t("cpu"), temp: root.cpuTempC, lim: root.cpuLimitC },
-              { label: strings.t("gpu"), temp: root.gpuTempC, lim: root.gpuLimitC },
-              { label: strings.t("memory"), temp: root.memTempC, lim: root.memLimitC },
-              { label: strings.t("drive"), temp: root.nvmeTempC, lim: root.nvmeLimitC }
-            ]
+            model: root.hasGpu
+              ? [
+                  { label: strings.t("cpu"), temp: root.cpuTempC, lim: root.cpuLimitC },
+                  { label: strings.t("gpu"), temp: root.gpuTempC, lim: root.gpuLimitC },
+                  { label: strings.t("memory"), temp: root.memTempC, lim: root.memLimitC },
+                  { label: strings.t("drive"), temp: root.nvmeTempC, lim: root.nvmeLimitC }
+                ]
+              : [
+                  { label: strings.t("cpu"), temp: root.cpuTempC, lim: root.cpuLimitC },
+                  { label: strings.t("memory"), temp: root.memTempC, lim: root.memLimitC },
+                  { label: strings.t("drive"), temp: root.nvmeTempC, lim: root.nvmeLimitC }
+                ]
 
             delegate: Column {
               required property var modelData
@@ -447,10 +513,11 @@ Panel {
                 color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.14)
 
                 Rectangle {
-                  width: parent.width * Math.max(0.02, Math.min(1.0, (modelData.temp - 25.0) / Math.max(1.0, modelData.lim - 25.0)))
+                  readonly property real normLoad: (modelData.temp - 25.0) / Math.max(1.0, modelData.lim - 25.0)
+                  width: parent.width * Math.max(0.02, Math.min(1.0, normLoad))
                   height: parent.height
                   radius: parent.radius
-                  color: (modelData.temp / modelData.lim) > 0.92 ? Commons.Color.urgent : Commons.Color.accent
+                  color: normLoad >= 0.92 ? Commons.Color.urgent : Commons.Color.accent
                   Behavior on width {
                     NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic }
                   }
@@ -512,7 +579,55 @@ Panel {
           }
         }
 
-        // Row 1: Motion (Drift / Still)
+        // Row 1: Face (Block / Mark / Columns)
+        Item {
+          visible: !root.stealthMode
+          width: parent.width
+          implicitHeight: Math.max(faceLabel.implicitHeight, faceGroup.implicitHeight) + Style.space(4)
+
+          Text {
+            id: faceLabel
+            anchors.left: parent.left
+            anchors.right: faceGroup.left
+            anchors.rightMargin: Style.space(8)
+            anchors.verticalCenter: parent.verticalCenter
+            elide: Text.ElideRight
+            textFormat: Text.PlainText
+            text: strings.t("face")
+            color: Commons.Color.popups.text
+            font.family: Style.font.family
+            font.pixelSize: Style.font.body
+          }
+
+          ButtonGroup {
+            id: faceGroup
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            focusable: false
+            fontSize: Style.font.bodySmall
+            options: [
+              { value: "block", label: strings.t("block") },
+              { value: "mark", label: strings.t("mark") },
+              { value: "columns", label: strings.t("columns") }
+            ]
+            value: root.faceMode
+            cursorIndex: (root.cursorActive && root.cursorRow === 1) ? root.faceChipIndex : -1
+            onHovered: function(idx, isHovered) {
+              if (isHovered) {
+                root.cursorActive = true
+                root.cursorRow = 1
+                root.faceChipIndex = idx
+              }
+            }
+            onChanged: function(val) {
+              root.cursorActive = true
+              root.cursorRow = 1
+              root.setFace(val)
+            }
+          }
+        }
+
+        // Row 2: Motion (Drift / Still)
         Item {
           visible: !root.stealthMode
           width: parent.width
@@ -543,23 +658,23 @@ Panel {
               { value: "still", label: strings.t("still") }
             ]
             value: root.motionMode
-            cursorIndex: (root.cursorActive && root.cursorRow === 1) ? root.motionChipIndex : -1
+            cursorIndex: (root.cursorActive && root.cursorRow === 2) ? root.motionChipIndex : -1
             onHovered: function(idx, isHovered) {
               if (isHovered) {
                 root.cursorActive = true
-                root.cursorRow = 1
+                root.cursorRow = 2
                 root.motionChipIndex = idx
               }
             }
             onChanged: function(val) {
               root.cursorActive = true
-              root.cursorRow = 1
+              root.cursorRow = 2
               root.setMotion(val)
             }
           }
         }
 
-        // Row 2: Brightness slider
+        // Row 3: Brightness slider
         Column {
           visible: !root.stealthMode
           width: parent.width
@@ -601,7 +716,7 @@ Panel {
           CursorSurface {
             width: parent.width
             height: brightnessSlider.implicitHeight + Style.spacing.controlGap
-            hasCursor: root.cursorActive && root.cursorRow === 2
+            hasCursor: root.cursorActive && root.cursorRow === 3
             outline: true
 
             PanelSlider {
@@ -618,12 +733,12 @@ Panel {
               value: root.brightnessPct
               onMoved: function(v) {
                 root.cursorActive = true
-                root.cursorRow = 2
+                root.cursorRow = 3
                 root.applyBrightness(v)
               }
               onReleased: function(v) {
                 root.cursorActive = true
-                root.cursorRow = 2
+                root.cursorRow = 3
                 root.applyBrightness(v)
               }
             }
@@ -632,7 +747,7 @@ Panel {
               onHoveredChanged: {
                 if (hovered) {
                   root.cursorActive = true
-                  root.cursorRow = 2
+                  root.cursorRow = 3
                 }
               }
             }

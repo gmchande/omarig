@@ -4,18 +4,64 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum MotionMode {
+    #[default]
     Drift,
     Still,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum FaceKind {
+    #[default]
+    Block,
+    Mark,
+    Columns,
+}
+
+impl FaceKind {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "block" => Some(Self::Block),
+            "mark" => Some(Self::Mark),
+            "columns" | "col" | "cols" => Some(Self::Columns),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Block => "block",
+            Self::Mark => "mark",
+            Self::Columns => "columns",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Block => Self::Mark,
+            Self::Mark => Self::Columns,
+            Self::Columns => Self::Block,
+        }
+    }
+}
+
+const fn default_brightness_pct() -> u32 {
+    100
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RigState {
+    #[serde(default)]
     pub stealth: bool,
+    #[serde(default)]
     pub motion: MotionMode,
+    #[serde(default = "default_brightness_pct")]
     pub brightness_pct: u32,
+    #[serde(default)]
+    pub face: FaceKind,
 }
 
 impl Default for RigState {
@@ -24,6 +70,7 @@ impl Default for RigState {
             stealth: false,
             motion: MotionMode::Drift,
             brightness_pct: 100,
+            face: FaceKind::Block,
         }
     }
 }
@@ -81,18 +128,28 @@ mod tests {
         assert!(!def.stealth);
         assert!(def.is_drift());
         assert_eq!(def.brightness_pct, 100);
+        assert_eq!(def.face, FaceKind::Block);
         assert!((def.gain() - 1.0).abs() < 1e-6);
+
+        // Backward compatibility with state.json missing `face`
+        let legacy = r#"{"stealth":false,"motion":"drift","brightness_pct":90}"#;
+        let upgraded: RigState = serde_json::from_str(legacy).unwrap();
+        assert_eq!(upgraded.face, FaceKind::Block);
+        assert_eq!(upgraded.brightness_pct, 90);
 
         let custom = RigState {
             stealth: true,
             motion: MotionMode::Still,
             brightness_pct: 140,
+            face: FaceKind::Mark,
         };
         let raw = serde_json::to_string(&custom).unwrap();
         assert!(raw.contains("\"still\""));
+        assert!(raw.contains("\"mark\""));
         let parsed: RigState = serde_json::from_str(&raw).unwrap();
         assert_eq!(parsed, custom);
         assert!(!parsed.is_drift());
+        assert_eq!(parsed.face.next(), FaceKind::Columns);
         assert!((parsed.gain() - 1.4).abs() < 1e-6);
     }
 

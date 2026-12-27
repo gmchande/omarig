@@ -1,6 +1,6 @@
 use omarig::aura::RogMonitorHandle;
 use omarig::color::{Rgb8, SceneChord, ThemePalette};
-use omarig::dial_plate::render_rest_dial_rgb;
+use omarig::dial_plate::render_face_rgb;
 use omarig::evga::EvgaHandle;
 use omarig::mystic::{
     MODE_STEADY, MODE_WAVE, MysticHandle, SlotProgram, build_volatile_0x50,
@@ -8,7 +8,7 @@ use omarig::mystic::{
 };
 use omarig::nautilus::{NautilusHandle, encode_480_rgb_to_jpeg_444};
 use omarig::sense::SenseSnapshot;
-use omarig::state::{MotionMode, RigState};
+use omarig::state::{FaceKind, MotionMode, RigState};
 use serde::Serialize;
 use std::env;
 use std::fs;
@@ -160,10 +160,26 @@ fn apply_persisted_state_direct(st: &RigState) -> Result<Vec<String>, String> {
     }
 }
 
+fn push_current_face_direct(st: &RigState) {
+    if st.stealth {
+        return;
+    }
+    if let Ok(mut lcd) = NautilusHandle::open_default() {
+        let pal = ThemePalette::load_current();
+        let chord = pal.scene_chord(st.gain());
+        let sense = SenseSnapshot::sample_live();
+        let rgb = render_face_rgb(st.face, pal.dial_ink(&chord), &sense);
+        if let Ok(jpg) = encode_480_rgb_to_jpeg_444(&rgb, 92) {
+            let _ = lcd.push_jpeg(&jpg);
+        }
+    }
+}
+
 fn usage() {
     eprintln!(
         "Usage:
   omarig status [--json]
+  omarig face <block|mark|columns|next>
   omarig lights <theme|off|toggle>
   omarig motion <drift|still|toggle>
   omarig brightness <10..200>
@@ -174,7 +190,7 @@ fn usage() {
   omarig probe msi-read [--json]
   omarig probe msi-slot <slot 0..17> <hex #rrggbb>
   omarig probe msi-restore
-  omarig probe lcd [--hold-sec <seconds>] [--numeral] [--release] [--save <path.jpg>]
+  omarig probe lcd [--face <block|mark|columns>] [--hold-sec <seconds>] [--release] [--save <path.jpg>]
   omarig probe lcd-burst [--frames <count>]"
     );
 }
@@ -225,6 +241,34 @@ fn run(args: &[String]) -> Result<(), String> {
             let handle = NautilusHandle::open_default().map_err(|e| e.to_string())?;
             handle.release_to_hardware().map_err(|e| e.to_string())?;
             println!("Nautilus LCD returned to hardware mode.");
+            Ok(())
+        }
+        "face" => {
+            let sub = args.get(1).map(String::as_str).unwrap_or("block");
+            if sub == "next" || sub == "cycle" || sub == "toggle" {
+                if let Some(rep) = notify_daemon("face next") {
+                    println!("{rep}");
+                    return Ok(());
+                }
+                let mut st = RigState::load();
+                st.face = st.face.next();
+                let _ = st.save();
+                push_current_face_direct(&st);
+                println!("Set LCD face to {}", st.face.as_str());
+                return Ok(());
+            }
+            let face = FaceKind::parse(sub)
+                .ok_or_else(|| format!("unknown face '{sub}' (expected block|mark|columns|next)"))?;
+            let cmd = format!("face {}", face.as_str());
+            if let Some(rep) = notify_daemon(&cmd) {
+                println!("{rep}");
+            } else {
+                let mut st = RigState::load();
+                st.face = face;
+                let _ = st.save();
+                push_current_face_direct(&st);
+                println!("Set LCD face to {}", face.as_str());
+            }
             Ok(())
         }
         "motion" => {
@@ -443,7 +487,7 @@ fn run_probe(args: &[String]) -> Result<(), String> {
         }
         "lcd" => {
             let mut hold_sec: u64 = 5;
-            let mut show_numeral = false;
+            let mut face_override: Option<FaceKind> = None;
             let mut release_after = false;
             let mut save_path: Option<String> = None;
 
@@ -458,8 +502,15 @@ fn run_probe(args: &[String]) -> Result<(), String> {
                             .map_err(|_| "invalid --hold-sec integer")?;
                         i += 2;
                     }
+                    "--face" => {
+                        let name = args.get(i + 1).ok_or("missing --face name")?;
+                        face_override = Some(
+                            FaceKind::parse(name)
+                                .ok_or_else(|| format!("unknown face '{name}' (expected block|mark|columns)"))?,
+                        );
+                        i += 2;
+                    }
                     "--numeral" => {
-                        show_numeral = true;
                         i += 1;
                     }
                     "--release" => {
@@ -475,12 +526,13 @@ fn run_probe(args: &[String]) -> Result<(), String> {
             }
 
             let st = RigState::load();
+            let face = face_override.unwrap_or(st.face);
             let pal = ThemePalette::load_current();
             let chord = pal.scene_chord(st.gain());
             let sense = SenseSnapshot::sample_live();
 
             let t_render = Instant::now();
-            let rgb = render_rest_dial_rgb(pal.dial_ink(&chord), &sense, show_numeral);
+            let rgb = render_face_rgb(face, pal.dial_ink(&chord), &sense);
             let jpeg = encode_480_rgb_to_jpeg_444(&rgb, 92).map_err(|e| e.to_string())?;
             let render_ms = t_render.elapsed().as_secs_f64() * 1000.0;
 
@@ -494,7 +546,8 @@ fn run_probe(args: &[String]) -> Result<(), String> {
             let usb_ms = t_usb.elapsed().as_secs_f64() * 1000.0;
 
             println!(
-                "Pushed 480x480 4:4:4 headroom dial ({} B JPEG in {} reports): render+encode={:.2}ms, usb={:.2}ms",
+                "Pushed 480x480 4:4:4 '{}' face ({} B JPEG in {} reports): render+encode={:.2}ms, usb={:.2}ms",
+                face.as_str(),
                 jpeg.len(),
                 reports,
                 render_ms,
@@ -532,12 +585,17 @@ fn run_probe(args: &[String]) -> Result<(), String> {
             let mut preencoded = Vec::with_capacity(frames);
             for f in 0..frames {
                 let phase = (f as f32) / (frames.max(2) as f32 - 1.0);
-                sense.headroom_load = if phase < 0.5 {
+                let sweep = if phase < 0.5 {
                     phase * 2.0
                 } else {
                     (1.0 - phase) * 2.0
                 };
-                let rgb = render_rest_dial_rgb(ink, &sense, false);
+                sense.cpu_temp_c = Some(30.0 + sweep * 64.0);
+                if let Some(ref mut g) = sense.gpu {
+                    g.temp_c = 28.0 + sweep * 58.0;
+                    g.power_w = 30.0 + sweep * 365.0;
+                }
+                let rgb = render_face_rgb(st.face, ink, &sense);
                 preencoded.push(encode_480_rgb_to_jpeg_444(&rgb, 90).map_err(|e| e.to_string())?);
             }
 

@@ -130,21 +130,30 @@ pub struct ThemePalette {
     pub cyan: Rgb8,
     pub warm: Rgb8,
     pub rose: Rgb8,
+    #[serde(default)]
+    pub candidates: Vec<Rgb8>,
 }
 
 impl Default for ThemePalette {
     fn default() -> Self {
+        let accent = Rgb8::new(0x7a, 0xa2, 0xf7);
+        let urgent = Rgb8::new(0xf7, 0x76, 0x8e);
+        let magenta = Rgb8::new(0xbb, 0x9a, 0xf7);
+        let cyan = Rgb8::new(0x0d, 0xb9, 0xd7);
+        let warm = Rgb8::new(0xff, 0x9e, 0x64);
+        let rose = Rgb8::new(0xff, 0x7a, 0x93);
         Self {
             mode: ThemeMode::Dark,
-            accent: Rgb8::new(0x7a, 0xa2, 0xf7),
+            accent,
             background: Rgb8::new(0x1a, 0x1b, 0x26),
             lighter_background: Rgb8::new(0x24, 0x28, 0x3b),
             foreground: Rgb8::new(0xc0, 0xca, 0xf5),
-            urgent: Rgb8::new(0xf7, 0x76, 0x8e),
-            magenta: Rgb8::new(0xbb, 0x9a, 0xf7),
-            cyan: Rgb8::new(0x0d, 0xb9, 0xd7),
-            warm: Rgb8::new(0xff, 0x9e, 0x64),
-            rose: Rgb8::new(0xff, 0x7a, 0x93),
+            urgent,
+            magenta,
+            cyan,
+            warm,
+            rose,
+            candidates: vec![magenta, rose, warm, accent, cyan, urgent],
         }
     }
 }
@@ -237,6 +246,34 @@ impl ThemePalette {
             .or_else(|| get_opt("red"))
             .unwrap_or(magenta);
 
+        let candidate_keys = [
+            "bright_magenta",
+            "magenta",
+            "bright_red",
+            "red",
+            "orange",
+            "bright_yellow",
+            "yellow",
+            "accent",
+            "bright_cyan",
+            "cyan",
+            "bright_blue",
+            "blue",
+            "bright_green",
+            "green",
+        ];
+        let mut candidates = Vec::new();
+        for key in candidate_keys {
+            if let Some(c) = get_opt(key)
+                && !candidates.contains(&c)
+            {
+                candidates.push(c);
+            }
+        }
+        if candidates.is_empty() {
+            candidates.push(accent);
+        }
+
         Some(Self {
             mode,
             accent,
@@ -248,6 +285,7 @@ impl ThemePalette {
             cyan,
             warm,
             rose,
+            candidates,
         })
     }
 
@@ -361,34 +399,53 @@ impl ThemePalette {
         }
     }
 
-    /// Pick 4 chromatically distinct colors from `colors.toml` (e.g. Tokyo Night -> blue `#7aa2f7`,
-    /// violet `#bb9af7`, neon rose `#ff7a93`, sunset orange `#ff9e64`) even without a wallpaper.
+    /// Pick 4 colors strictly from the theme's own `colors.toml` palette, preferring wide hue
+    /// separation first and then distinct shades within duotone/ember themes (like Retro 82 or
+    /// Matte Black) without ever inventing hues outside the theme.
     fn distinct_theme_quartet(&self) -> [Rgb8; 4] {
-        let candidates = [
-            self.magenta,
-            self.rose,
-            self.warm,
-            self.accent,
-            self.cyan,
-        ];
+        let pool: Vec<Rgb8> = if self.candidates.is_empty() {
+            vec![self.magenta, self.rose, self.warm, self.accent, self.cyan]
+        } else {
+            self.candidates.clone()
+        };
+
+        let chromatic: Vec<Rgb8> = pool
+            .iter()
+            .copied()
+            .filter(|c| c.to_hsv().1 >= 0.12)
+            .collect();
+
+        if chromatic.is_empty() {
+            // Pure grayscale monochrome theme: keep all 4 stops on the theme's own accent/foreground.
+            return [self.accent; 4];
+        }
+
         let mut picked: Vec<Rgb8> = Vec::with_capacity(4);
-        for c in candidates {
-            let (_, s, _) = c.to_hsv();
-            if s < 0.12 {
-                continue;
-            }
+        // Pass 1: chromatically distinct hues (>= 22 deg apart).
+        for &c in &chromatic {
             if picked.iter().all(|&p| hue_distance(p, c) >= 22.0) {
                 picked.push(c);
                 if picked.len() == 4 {
-                    break;
+                    return [picked[0], picked[1], picked[2], picked[3]];
                 }
             }
         }
+
+        // Pass 2: duotone / warm-ember themes (e.g. Retro 82 teal+orange, Matte Black crimson+amber+gold):
+        // pull additional distinct shades from the theme's own palette without leaving its hue family.
+        for &c in &chromatic {
+            if picked.len() == 4 {
+                break;
+            }
+            if !picked.contains(&c) && picked.iter().all(|&p| rgb_distance(p, c) >= 20.0) {
+                picked.push(c);
+            }
+        }
+
+        let existing_len = picked.len().max(1);
         while picked.len() < 4 {
-            let base = picked.first().copied().unwrap_or(self.accent);
-            let (h, s, v) = base.to_hsv();
-            let shift = (picked.len() as f32) * 38.0;
-            picked.push(Rgb8::from_hsv(h + shift, s.max(0.75), v.max(0.9)));
+            let c = picked[picked.len() % existing_len];
+            picked.push(c);
         }
         [picked[0], picked[1], picked[2], picked[3]]
     }
@@ -396,8 +453,10 @@ impl ThemePalette {
     pub fn dial_ink(&self, chord: &SceneChord) -> DialInk {
         DialInk {
             ground: self.background,
+            surface: self.lighter_background,
             ink: self.foreground,
             accent: self.accent,
+            stops: chord.srgb_stops,
             arc_mid: chord.srgb_stops[1],
             arc_tip: chord.srgb_stops[2],
             urgent: self.urgent,
@@ -409,12 +468,21 @@ impl ThemePalette {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DialInk {
     pub ground: Rgb8,
+    pub surface: Rgb8,
     pub ink: Rgb8,
     pub accent: Rgb8,
+    pub stops: [Rgb8; 4],
     pub arc_mid: Rgb8,
     pub arc_tip: Rgb8,
     pub urgent: Rgb8,
     pub is_light: bool,
+}
+
+fn rgb_distance(a: Rgb8, b: Rgb8) -> f32 {
+    let dr = (a.r as f32) - (b.r as f32);
+    let dg = (a.g as f32) - (b.g as f32);
+    let db = (a.b as f32) - (b.b as f32);
+    (dr * dr + dg * dg + db * db).sqrt()
 }
 
 fn hue_distance(a: Rgb8, b: Rgb8) -> f32 {
@@ -634,6 +702,61 @@ mod tests {
                     chord.srgb_stops
                 );
             }
+        }
+    }
+
+    #[test]
+    fn matte_black_and_retro_82_never_invent_outside_hues() {
+        let matte = r##"
+            mode = "dark"
+            accent = "#e68e0d"
+            background = "#121212"
+            foreground = "#bebebe"
+            red = "#D35F5F"
+            yellow = "#b91c1c"
+            orange = "#c63d3d"
+            green = "#FFC107"
+            cyan = "#bebebe"
+            blue = "#e68e0d"
+            magenta = "#D35F5F"
+            bright_red = "#B91C1C"
+            bright_green = "#FFC107"
+            bright_blue = "#f59e0b"
+            bright_magenta = "#B91C1C"
+        "##;
+        let pal_m = ThemePalette::parse_toml(matte).unwrap();
+        let chord_m = pal_m.scene_chord_with_bg(Path::new("/nonexistent"), 1.0);
+        for stop in chord_m.srgb_stops {
+            let (h, _, _) = stop.to_hsv();
+            // Matte Black is strictly red/amber/gold (hue 0..55 or 345..360), never green/blue/purple (65..340)!
+            assert!(
+                !(65.0..=340.0).contains(&h),
+                "Matte Black invented alien hue {h} in {stop:?}"
+            );
+        }
+
+        let retro = r##"
+            mode = "dark"
+            accent = "#faa968"
+            background = "#05182e"
+            foreground = "#f6dcac"
+            red = "#f85525"
+            yellow = "#e97b3c"
+            orange = "#faa968"
+            green = "#028391"
+            cyan = "#8cbfb8"
+            blue = "#3f8f8a"
+            magenta = "#3f8f8a"
+        "##;
+        let pal_r = ThemePalette::parse_toml(retro).unwrap();
+        let chord_r = pal_r.scene_chord_with_bg(Path::new("/nonexistent"), 1.0);
+        for stop in chord_r.srgb_stops {
+            let (h, _, _) = stop.to_hsv();
+            // Retro 82 is strictly orange/vermilion (0..45) and teal (165..200), never purple/magenta (240..340)!
+            assert!(
+                !(240.0..=340.0).contains(&h),
+                "Retro 82 invented alien hue {h} in {stop:?}"
+            );
         }
     }
 }
