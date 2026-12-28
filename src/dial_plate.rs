@@ -93,6 +93,17 @@ pub fn render_rest_dial_rgb(ink: DialInk, sense: &SenseSnapshot, _show_numeral: 
     render_face_rgb(FaceKind::Block, ink, sense)
 }
 
+/// Scale a 480x480 sRGB frame in place for night or idle dimming.
+pub fn attenuate_rgb_frame(buf: &mut [u8], srgb_scale: f32) {
+    let s = srgb_scale.clamp(0.0, 1.0);
+    if s >= 0.999 {
+        return;
+    }
+    for byte in buf.iter_mut() {
+        *byte = ((*byte as f32) * s).round() as u8;
+    }
+}
+
 struct PlateCanvas {
     buf: Vec<u8>,
     ink: DialInk,

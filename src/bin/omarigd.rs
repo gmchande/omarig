@@ -1,13 +1,13 @@
 use omarig::aura::RogMonitorHandle;
 use omarig::color::{Rgb8, SceneChord, ThemePalette};
-use omarig::dial_plate::render_face_rgb;
+use omarig::dial_plate::{attenuate_rgb_frame, render_face_rgb};
 use omarig::evga::EvgaHandle;
 use omarig::mystic::{
     MODE_OFF, MODE_STEADY, MODE_WAVE, MysticHandle, SlotProgram, build_volatile_0x50_programs,
 };
 use omarig::nautilus::{NautilusHandle, encode_480_rgb_to_jpeg_444};
 use omarig::sense::SenseSnapshot;
-use omarig::state::{FaceKind, MotionMode, RigState};
+use omarig::state::{FaceKind, MotionMode, RigState, is_night_hour, local_hour_now};
 use std::env;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -169,12 +169,13 @@ fn main() {
 
     let mut cached_sig = String::new();
     let mut cached_pal = ThemePalette::load_current();
+    let mut cached_gain_bits: Option<u32> = None;
     let mut cached_chord = cached_pal.scene_chord(state.gain());
 
     let mut custom_jpeg: Option<Vec<u8>> = None;
     let mut current_jpeg: Option<Vec<u8>> = None;
     let mut last_applied_state: Option<(SceneChord, bool)> = None;
-    let mut last_display_key: Option<(FaceKind, i32, i32, i32, i32, i32, i32)> = None;
+    let mut last_display_key: Option<(FaceKind, bool, i32, i32, i32, i32, i32, i32, i32)> = None;
     let mut last_keepalive = Instant::now() - Duration::from_secs(5);
     let mut last_sense_poll = Instant::now() - Duration::from_secs(5);
 
@@ -300,7 +301,7 @@ fn main() {
                         if let Ok(pct_f) = pct_str.parse::<f32>() {
                             state.brightness_pct = pct_f.round().clamp(5.0, 200.0) as u32;
                             let _ = state.save();
-                            cached_chord = cached_pal.scene_chord(state.gain());
+                            cached_gain_bits = None;
                             last_applied_state = None;
                             force_refresh = true;
                             if let Ok(js) = serde_json::to_string(&state) {
@@ -343,21 +344,25 @@ fn main() {
             if scene_changed {
                 cached_sig = sig;
                 cached_pal = ThemePalette::load_current();
-                cached_chord = cached_pal.scene_chord(state.gain());
             }
 
             let asleep = displays_off || drm_displays_asleep();
-            let (desired_chord, desired_drift) = if state.stealth || asleep {
+            let idle = asleep || session_locked;
+            let night = is_night_hour(local_hour_now());
+            let chamber_gain = state.effective_chamber_gain(idle, night);
+
+            if scene_changed || cached_gain_bits != Some(chamber_gain.to_bits()) {
+                cached_gain_bits = Some(chamber_gain.to_bits());
+                cached_chord = cached_pal.scene_chord(chamber_gain);
+            }
+
+            let (desired_chord, desired_drift) = if state.stealth {
                 (SceneChord::OFF, false)
-            } else if session_locked {
+            } else if idle {
                 (
                     SceneChord {
-                        srgb_stops: cached_chord.srgb_stops,
-                        canopy: [Rgb8::BLACK; 4],
-                        wash: [Rgb8::BLACK; 4],
-                        floor: [Rgb8::BLACK; 4],
-                        horizon_pair: cached_chord.horizon_pair,
                         monitor_aura: [Rgb8::BLACK; 4],
+                        ..cached_chord
                     },
                     false,
                 )
@@ -370,7 +375,7 @@ fn main() {
                 last_applied_state = Some((desired_chord, desired_drift));
             }
 
-            if state.stealth || asleep {
+            if state.stealth {
                 current_jpeg = Some(black_jpg.clone());
                 last_display_key = None;
                 if force_refresh {
@@ -378,8 +383,12 @@ fn main() {
                 }
             } else if custom_jpeg.is_none() {
                 let sense = SenseSnapshot::sample_live();
+                let lcd_scale = state.effective_lcd_srgb_scale(idle, night, sense.fault);
+                let lcd_scale_key = (lcd_scale * 1000.0).round() as i32;
                 let key = (
                     state.face,
+                    idle,
+                    lcd_scale_key,
                     sense.cpu_temp_c.unwrap_or(25.0).round() as i32,
                     sense.gpu.as_ref().map_or(-1, |g| g.temp_c.round() as i32),
                     sense
@@ -395,7 +404,10 @@ fn main() {
                 );
                 if force_refresh || scene_changed || last_display_key != Some(key) {
                     last_display_key = Some(key);
-                    let rgb = render_face_rgb(state.face, cached_pal.dial_ink(&cached_chord), &sense);
+                    let base_ink = cached_pal.dial_ink(&cached_chord);
+                    let ink = if idle { base_ink.for_idle() } else { base_ink };
+                    let mut rgb = render_face_rgb(state.face, ink, &sense);
+                    attenuate_rgb_frame(&mut rgb, lcd_scale);
                     if let Ok(jpg) = encode_480_rgb_to_jpeg_444(&rgb, 92) {
                         current_jpeg = Some(jpg);
                         if force_refresh || scene_changed {

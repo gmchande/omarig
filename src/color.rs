@@ -296,7 +296,7 @@ impl ThemePalette {
     }
 
     pub fn scene_chord_with_bg(&self, bg_path: &Path, gain: f32) -> SceneChord {
-        let g = gain.clamp(0.05, 2.0);
+        let g = gain.clamp(0.02, 2.0);
         let theme_quartet = self.distinct_theme_quartet();
 
         let stops: [Rgb8; 4] = if let Some(wp_stops) = sample_wallpaper_spatial_stops(bg_path) {
@@ -476,6 +476,19 @@ pub struct DialInk {
     pub arc_tip: Rgb8,
     pub urgent: Rgb8,
     pub is_light: bool,
+}
+
+impl DialInk {
+    /// Rest light themes on a dark ground while idle so a dimmed screen never glows as a gray disc.
+    pub fn for_idle(mut self) -> Self {
+        if self.is_light {
+            self.ground = Rgb8::new(0x10, 0x12, 0x18);
+            self.surface = Rgb8::new(0x1a, 0x1d, 0x26);
+            self.ink = Rgb8::new(0xd8, 0xde, 0xe9);
+            self.is_light = false;
+        }
+        self
+    }
 }
 
 fn rgb_distance(a: Rgb8, b: Rgb8) -> f32 {
@@ -758,5 +771,15 @@ mod tests {
                 "Retro 82 invented alien hue {h} in {stop:?}"
             );
         }
+    }
+
+    #[test]
+    fn night_and_idle_gains_stay_lit_above_black() {
+        let pal = ThemePalette::default();
+        let night_idle = pal.scene_chord_with_bg(Path::new("/nonexistent"), 0.06);
+        assert_ne!(night_idle.canopy[0], Rgb8::BLACK);
+        assert_ne!(night_idle.wash[0], Rgb8::BLACK);
+        assert_ne!(night_idle.floor[0], Rgb8::BLACK);
+        assert_ne!(night_idle.horizon_pair[0], Rgb8::BLACK);
     }
 }

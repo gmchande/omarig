@@ -113,8 +113,57 @@ impl RigState {
         ((self.brightness_pct as f32) / 100.0).clamp(0.05, 2.0)
     }
 
+    /// Linear light gain for case fans, GPU bar, and monitor aura.
+    /// Night hours (22:00..07:00) drop active brightness to 45%, and idle/asleep
+    /// dims the chamber to a steady low glow (12% day, 6% night).
+    pub fn effective_chamber_gain(&self, idle: bool, night: bool) -> f32 {
+        let factor = match (idle, night) {
+            (false, false) => 1.00,
+            (false, true) => 0.45,
+            (true, false) => 0.12,
+            (true, true) => 0.06,
+        };
+        (self.gain() * factor).clamp(0.02, 2.0)
+    }
+
+    /// Gamma-encoded sRGB multiplier for the 480x480 LCD frame matching ~45% linear
+    /// luminance at night and ~12% day / ~6% night when idle, unless a thermal limit triggers.
+    pub fn effective_lcd_srgb_scale(&self, idle: bool, night: bool, thermal_fault: bool) -> f32 {
+        if thermal_fault {
+            return 1.0;
+        }
+        let user_linear = self.gain().clamp(0.05, 1.0);
+        let target_linear = match (idle, night) {
+            (false, false) => user_linear,
+            (false, true) => user_linear * 0.45,
+            (true, false) => user_linear * 0.12,
+            (true, true) => user_linear * 0.06,
+        };
+        target_linear.powf(1.0 / 2.2).clamp(0.18, 1.0)
+    }
+
     pub fn is_drift(&self) -> bool {
         self.motion == MotionMode::Drift
+    }
+}
+
+pub const NIGHT_START_HOUR: u32 = 22;
+pub const NIGHT_END_HOUR: u32 = 7;
+
+pub const fn is_night_hour(hour: u32) -> bool {
+    hour >= NIGHT_START_HOUR || hour < NIGHT_END_HOUR
+}
+
+pub fn local_hour_now() -> u32 {
+    // SAFETY: `time` and `localtime_r` write into stack-allocated `time_t` and `tm` values.
+    unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&now, &mut tm).is_null() {
+            12
+        } else {
+            (tm.tm_hour as u32).min(23)
+        }
     }
 }
 
@@ -165,5 +214,31 @@ mod tests {
         };
         assert!((low.gain() - 0.05).abs() < 1e-6);
         assert!((high.gain() - 2.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn night_and_idle_schedules_order_strictly() {
+        assert!(is_night_hour(22));
+        assert!(is_night_hour(23));
+        assert!(is_night_hour(0));
+        assert!(is_night_hour(6));
+        assert!(!is_night_hour(7));
+        assert!(!is_night_hour(14));
+        assert!(!is_night_hour(21));
+        assert!(local_hour_now() <= 23);
+
+        let st = RigState::default();
+        let day = st.effective_chamber_gain(false, false);
+        let night = st.effective_chamber_gain(false, true);
+        let day_idle = st.effective_chamber_gain(true, false);
+        let night_idle = st.effective_chamber_gain(true, true);
+        assert!(day > night && night > day_idle && day_idle > night_idle && night_idle >= 0.02);
+
+        let lcd_day = st.effective_lcd_srgb_scale(false, false, false);
+        let lcd_night = st.effective_lcd_srgb_scale(false, true, false);
+        let lcd_day_idle = st.effective_lcd_srgb_scale(true, false, false);
+        let lcd_night_idle = st.effective_lcd_srgb_scale(true, true, false);
+        assert!(lcd_day > lcd_night && lcd_night > lcd_day_idle && lcd_day_idle > lcd_night_idle);
+        assert!((st.effective_lcd_srgb_scale(true, true, true) - 1.0).abs() < 1e-6);
     }
 }

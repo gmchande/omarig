@@ -1,8 +1,8 @@
 # Omarig
 
 Omarig carries your Omarchy 4 theme and wallpaper into your desktop case
-lighting and circular AIO cooler screen, and turns them off when your
-display sleeps.
+lighting and circular AIO cooler screen, lowers them after 10 PM, and dims
+them to a low glow when your display sleeps.
 
 <img src="preview.png" alt="The Omarchy bar opens the Omarig panel showing processor, graphics, memory, and drive temperatures alongside Face, Motion, and Brightness controls, beside the Block, Mark, and Columns cooler faces.">
 

@@ -1,6 +1,6 @@
 use omarig::aura::RogMonitorHandle;
 use omarig::color::{Rgb8, SceneChord, ThemePalette};
-use omarig::dial_plate::render_face_rgb;
+use omarig::dial_plate::{attenuate_rgb_frame, render_face_rgb};
 use omarig::evga::EvgaHandle;
 use omarig::mystic::{
     MODE_STEADY, MODE_WAVE, MysticHandle, SlotProgram, build_volatile_0x50,
@@ -8,7 +8,7 @@ use omarig::mystic::{
 };
 use omarig::nautilus::{NautilusHandle, encode_480_rgb_to_jpeg_444};
 use omarig::sense::SenseSnapshot;
-use omarig::state::{FaceKind, MotionMode, RigState};
+use omarig::state::{FaceKind, MotionMode, RigState, is_night_hour, local_hour_now};
 use serde::Serialize;
 use std::env;
 use std::fs;
@@ -155,8 +155,12 @@ fn apply_persisted_state_direct(st: &RigState) -> Result<Vec<String>, String> {
     if st.stealth {
         apply_scene_direct(&SceneChord::OFF, false)
     } else {
+        let night = is_night_hour(local_hour_now());
         let pal = ThemePalette::load_current();
-        apply_scene_direct(&pal.scene_chord(st.gain()), st.is_drift())
+        apply_scene_direct(
+            &pal.scene_chord(st.effective_chamber_gain(false, night)),
+            st.is_drift(),
+        )
     }
 }
 
@@ -165,10 +169,12 @@ fn push_current_face_direct(st: &RigState) {
         return;
     }
     if let Ok(mut lcd) = NautilusHandle::open_default() {
+        let night = is_night_hour(local_hour_now());
         let pal = ThemePalette::load_current();
-        let chord = pal.scene_chord(st.gain());
+        let chord = pal.scene_chord(st.effective_chamber_gain(false, night));
         let sense = SenseSnapshot::sample_live();
-        let rgb = render_face_rgb(st.face, pal.dial_ink(&chord), &sense);
+        let mut rgb = render_face_rgb(st.face, pal.dial_ink(&chord), &sense);
+        attenuate_rgb_frame(&mut rgb, st.effective_lcd_srgb_scale(false, night, sense.fault));
         if let Ok(jpg) = encode_480_rgb_to_jpeg_444(&rgb, 92) {
             let _ = lcd.push_jpeg(&jpg);
         }
@@ -345,7 +351,18 @@ fn run(args: &[String]) -> Result<(), String> {
                     if let Some(rep) = notify_daemon("dpms off") {
                         println!("{rep}");
                     } else {
-                        let _ = apply_scene_direct(&SceneChord::OFF, false)?;
+                        let st = RigState::load();
+                        if st.stealth {
+                            let _ = apply_scene_direct(&SceneChord::OFF, false)?;
+                        } else {
+                            let night = is_night_hour(local_hour_now());
+                            let pal = ThemePalette::load_current();
+                            let idle_chord = SceneChord {
+                                monitor_aura: [Rgb8::BLACK; 4],
+                                ..pal.scene_chord(st.effective_chamber_gain(true, night))
+                            };
+                            let _ = apply_scene_direct(&idle_chord, false)?;
+                        }
                     }
                     Ok(())
                 }
